@@ -31,12 +31,13 @@ const BACK = {
 const MIRROR = 'translate(100 0) scale(-1 1)';
 
 // rows: [{ id, sets, from: [exercise names] }], most trained first
-export function drawBody(rows, onpick) {
+// scale: names and function of the color steps
+export function drawBody(rows, onpick, { names = HEAT_LEVELS, level = heatLevel } = {}) {
   const byId = new Map(rows.map((r) => [r.id, r]));
   const view = (name, shapes) => {
     const half = (transform) => s('g', { transform }, s('path', { class: 'body-base', d: OUTLINE }),
       Object.entries(shapes).map(([id, d]) => s('path', {
-        class: `muscle heat-${heatLevel(byId.get(id)?.sets || 0)}`, 'data-muscle': id, d, onclick: () => onpick(id),
+        class: `muscle heat-${level(byId.get(id)?.sets || 0)}`, 'data-muscle': id, d, onclick: () => onpick(id),
       })));
     return h('div', { class: 'body-view' },
       s('svg', { viewBox: '8 0 84 200', 'aria-hidden': 'true' },
@@ -47,6 +48,6 @@ export function drawBody(rows, onpick) {
   return h('div', null,
     h('div', { class: 'body', role: 'img', 'aria-label': `Muscle map, sets per muscle: ${summary}` },
       view('Front', FRONT), view('Back', BACK)),
-    h('p', { class: 'heat-legend muted' }, 'Sets:', HEAT_LEVELS.map((text, i) => h('span', null,
+    h('p', { class: 'heat-legend muted' }, 'Sets:', names.map((text, i) => h('span', null,
       h('i', { class: `swatch heat-${i}` }), text))));
 }

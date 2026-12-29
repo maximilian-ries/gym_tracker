@@ -1,2 +1,4 @@
 tests/.tmp/
 .DS_Store
+*.xlsx
+private/

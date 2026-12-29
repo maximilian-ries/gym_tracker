@@ -4,13 +4,14 @@ import { drawChart } from './chart.js';
 import { drawBody } from './body.js';
 import { drawPicture } from './pictures.js';
 import { h } from './dom.js';
+import { setupRest, startRest, stopRest } from './rest.js';
 
 const $ = (id) => document.getElementById(id);
 const main = $('main');
 
 const state = {
   exercises: [], logs: new Map(), drafts: {}, lastBackup: null,
-  view: 'log', workout: 'A', date: core.localDate(), progressId: null, metric: 'heaviest', muscles: 'plan',
+  view: 'log', workout: 'A', date: core.localDate(), progressId: null, metric: 'heaviest', muscles: 'plan', week: null,
 };
 
 /* ---------- shared UI ---------- */
@@ -86,6 +87,7 @@ function exerciseCard(exercise) {
   const last = core.lastSession(state.logs.values(), exercise.id, state.date);
   const log = () => state.logs.get(id) || null;
   const sets = () => log()?.sets || [];
+  const earlier = core.logsFor(state.logs.values(), exercise.id).filter((l) => l.date < state.date);
   const latest = (list) => list.findLast(Boolean) || null;
 
   // Fields start with what was typed, else today's latest set, else last session's first set.
@@ -110,7 +112,9 @@ function exerciseCard(exercise) {
   const compare = h('p', { class: 'compare muted' });
   const buttons = h('div', { class: 'sets', role: 'group', 'aria-label': `${exercise.name}, finished sets` });
   const progress = h('p', { class: 'progress', 'aria-live': 'polite' });
+  const record = h('p', { class: 'record', 'aria-live': 'polite', hidden: true });
   const feelBox = h('div', { class: 'feel' });
+  const hintBox = h('div');
 
   const readInput = () => {
     const w = core.parseWeight(weight.value);
@@ -158,16 +162,36 @@ function exerciseCard(exercise) {
     progress.textContent = `${done} of ${Math.max(exercise.sets, done)} sets done${all && goalMet ? ' – goal met' : ''}`;
     progress.classList.toggle('met', all);
 
+    const best = core.sessionRecord(log(), earlier);
+    record.hidden = !best;
+    record.textContent = best ? `★ New record: ${core.formatRecord(best)}` : '';
+
     const feel = log()?.feel;
     feelBox.hidden = !done;
-    const next = done >= exercise.sets ? core.advice(log(), exercise.sets) : null;
+    const next = done >= exercise.sets ? core.advice(log(), exercise, unit) : null;
     feelBox.replaceChildren(
       h('p', null, 'How did it feel?'),
       segmented(`${exercise.name}, how did it feel?`, Object.entries(core.FEELINGS), feel, async (value) => {
         await updateLog(exercise, { feel: value === feel ? undefined : value });
         paintSets();
       }),
-      ...(next ? [h('p', { class: 'advice' }, `Next time: ${next}`)] : []));
+      ...(next ? [h('p', { class: 'advice' }, `Next time: ${next.text}`)] : []));
+  }
+
+  // Advice from last time, in the unit that is selected now.
+  function paintHint() {
+    const hint = core.advice(last, exercise, unit);
+    hintBox.replaceChildren(...(hint ? [
+      h('p', { class: `advice${hint.weight ? ' up' : ''}` }, `Last time felt ${core.FEELINGS[last.feel].toLowerCase()}: ${hint.text}`),
+      hint.weight && h('button', {
+        type: 'button', class: 'use',
+        onclick: () => {
+          weight.value = core.formatNumber(hint.weight, 3);
+          typed = true;
+          keepDraft();
+        },
+      }, `Use ${core.formatNumber(hint.weight, 3)} ${unit}`),
+    ].filter(Boolean) : []));
   }
 
   async function toggleSet(i) {
@@ -179,6 +203,7 @@ function exerciseCard(exercise) {
     while (list.length <= i) list.push(null);
     if (list[i]) {
       list[i] = null;
+      stopRest(`${id}_${i}`);
     } else {
       const set = readInput();
       if (!set) {
@@ -191,6 +216,7 @@ function exerciseCard(exercise) {
       list[i] = set;
       source = set;
       navigator.storage?.persist?.().catch(() => {});
+      if (state.date === core.localDate()) startRest(`${id}_${i}`, exercise.name, core.restOf(exercise));
     }
     // Typed values stay in the fields for the next set; the saved set takes over after a restart.
     if (list[i] && i === core.trimSets(list).length - 1) {
@@ -225,24 +251,45 @@ function exerciseCard(exercise) {
     exercise.unit = unit;
     save(db.saveExercises([exercise]));
     keepDraft();
+    paintHint();
+    paintSets();
   });
 
   paintInput();
   paintSets();
-  const hint = core.advice(last, exercise.sets);
+  paintHint();
   return h('section', { class: 'card', 'data-exercise': exercise.id },
     h('header', null,
       h('h2', null, exercise.name),
       h('span', { class: 'muted' }, last ? `Last: ${core.formatDate(last.date)}` : 'First session')),
     drawPicture(core.pictureOf(exercise)),
     last && h('p', { class: 'goal' }, `Goal: ${core.formatSession(last)}`),
-    hint && h('p', { class: `advice${last.feel === 'easy' ? ' up' : ''}` }, `Last time felt ${core.FEELINGS[last.feel].toLowerCase()}: ${hint}`),
+    hintBox,
     h('div', { class: 'entry' }, weight, unitButton, h('span', { class: 'times', 'aria-hidden': 'true' }, '×'), reps,
       h('span', { class: 'muted', 'aria-hidden': 'true' }, 'reps')),
     compare, buttons,
     h('div', { class: 'below' }, progress,
       h('button', { type: 'button', class: 'quiet add-set', onclick: () => { shown += 1; paintSets(); } }, 'Extra set')),
-    feelBox);
+    record, feelBox);
+}
+
+const describeMuscle = (row) => `${plural(Number(core.formatNumber(row.sets, 1)), 'set')} from ${row.from.join(', ')}`;
+
+// Body map, name of the tapped muscle and table. explain(row or undefined) describes a tapped muscle.
+function muscleParts(rows, explain, scale = { names: core.HEAT_LEVELS, level: core.heatLevel }) {
+  const picked = h('p', { class: 'picked', 'aria-live': 'polite' }, 'Tap a muscle to see its name.');
+  return [
+    drawBody(rows, (id) => {
+      picked.replaceChildren(h('strong', null, core.MUSCLES[id]), `: ${explain(rows.find((r) => r.id === id))}`);
+    }, scale),
+    picked,
+    rows.length ? h('table', { class: 'muscles' },
+      h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Muscle'), h('th', { scope: 'col' }, 'From'), h('th', { scope: 'col', class: 'num' }, 'Sets'))),
+      h('tbody', null, rows.map((r) => h('tr', null,
+        h('td', null, h('i', { class: `swatch heat-${scale.level(r.sets)}` }), core.MUSCLES[r.id]),
+        h('td', { class: 'muted' }, r.from.join(', ')),
+        h('td', { class: 'num' }, core.formatNumber(r.sets, 1)))))) : null,
+  ].filter(Boolean);
 }
 
 // Redrawn whenever a set is ticked off.
@@ -257,25 +304,13 @@ function muscleCard() {
       exercise,
       sets: planned ? exercise.sets : core.setsDone(state.logs.get(core.logId(state.date, exercise.id))),
     })));
-    const picked = h('p', { class: 'picked', 'aria-live': 'polite' }, 'Tap a muscle to see its name.');
-    const describe = (row) => `${plural(Number(core.formatNumber(row.sets, 1)), 'set')} from ${row.from.join(', ')}`;
     const unknown = list.filter((e) => !core.pictureOf(e)).map((e) => e.name);
-    box.replaceChildren(
+    box.replaceChildren(...[
       segmented('Muscle map shows', [['plan', 'Full workout'], ['done', 'Done so far']], state.muscles, (m) => { state.muscles = m; paint(); }),
-      drawBody(rows, (id) => {
-        const row = rows.find((r) => r.id === id);
-        picked.replaceChildren(h('strong', null, core.MUSCLES[id]), `: ${row ? describe(row) : planned ? 'not a main or assisting muscle here' : 'no sets yet'}`);
-      }),
-      picked,
-      rows.length ? h('table', { class: 'muscles' },
-        h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Muscle'), h('th', { scope: 'col' }, 'From'), h('th', { scope: 'col', class: 'num' }, 'Sets'))),
-        h('tbody', null, rows.map((r) => h('tr', null,
-          h('td', null, h('i', { class: `swatch heat-${core.heatLevel(r.sets)}` }), core.MUSCLES[r.id]),
-          h('td', { class: 'muted' }, r.from.join(', ')),
-          h('td', { class: 'num' }, core.formatNumber(r.sets, 1))))))
-        : h('p', { class: 'muted' }, planned ? 'No exercises with known muscles.' : 'Tick off a set to see it here.'),
+      ...muscleParts(rows, (row) => row ? describeMuscle(row) : planned ? 'not a main or assisting muscle here' : 'no sets yet'),
+      rows.length ? null : h('p', { class: 'muted' }, planned ? 'No exercises with known muscles.' : 'Tick off a set to see it here.'),
       h('p', { class: 'muted small' }, 'Main muscles count as a full set, assisting muscles as half. This is an estimate, not a measurement.'
-        + (unknown.length ? ` Not included, because no movement is chosen under Exercises: ${unknown.join(', ')}.` : '')));
+        + (unknown.length ? ` Not included, because no movement is chosen under Exercises: ${unknown.join(', ')}.` : ''))].filter(Boolean));
   };
   refreshMuscles = paint;
   paint();
@@ -306,6 +341,63 @@ function renderLog() {
     ...(list.length ? [muscleCard()] : []),
     ...(list.length ? [] : [h('p', { class: 'empty' }, `Set ${state.workout} has no exercises. Add one under Exercises.`)]),
   );
+}
+
+/* ---------- Week ---------- */
+
+function renderWeek() {
+  const today = core.localDate();
+  const thisWeek = core.weekStart(today);
+  const monday = state.week || thisWeek;
+  const logs = [...state.logs.values()];
+  const week = core.weekSummary(logs, state.exercises, monday);
+  const before = core.weekSummary(logs, state.exercises, core.addDays(monday, -7));
+  const go = (days) => () => { state.week = core.addDays(monday, days); render(); };
+  const trained = new Set(week.days.map((d) => d.date));
+  const current = monday === thisWeek;
+
+  // Muscles your exercises could train, but that got nothing this week.
+  const planned = core.muscleSets(state.exercises.filter((e) => !e.archived).map((exercise) => ({ exercise, sets: 1 }))).map((r) => r.id);
+  const got = new Set(week.muscles.map((r) => r.id));
+  const names = (ids) => ids.map((id) => core.MUSCLES[id]).join(', ');
+  const missed = planned.filter((id) => !got.has(id));
+  const never = Object.keys(core.MUSCLES).filter((id) => !planned.includes(id) && !got.has(id));
+
+  main.replaceChildren(...[
+    h('div', { class: 'week-nav' },
+      h('button', { type: 'button', id: 'week-back', 'aria-label': 'Week before', onclick: go(-7) }, '‹'),
+      h('h2', null, `${core.formatDate(monday, false)} – ${core.formatDate(core.addDays(monday, 6))}`,
+        h('span', null, current ? 'This week' : monday === core.addDays(thisWeek, -7) ? 'Last week' : 'Earlier week')),
+      h('button', { type: 'button', id: 'week-next', 'aria-label': 'Next week', disabled: monday >= thisWeek, onclick: go(7) }, '›')),
+    h('section', { class: 'card', id: 'week-summary' },
+      h('ul', { class: 'week-days' }, Array.from({ length: 7 }, (_, i) => {
+        const date = core.addDays(monday, i);
+        const done = trained.has(date);
+        return h('li', { class: `${done ? 'trained' : ''}${date === today ? ' today' : ''}`, 'aria-label': `${core.weekday(date)} ${core.formatDate(date)}${done ? ', trained' : ''}` },
+          core.weekday(date), h('strong', null, done ? '✓' : String(Number(date.slice(8)))));
+      })),
+      h('dl', { class: 'facts' },
+        h('div', null, h('dt', null, 'Training days'), h('dd', null, h('strong', null, String(week.days.length)), `week before: ${before.days.length}`)),
+        h('div', null, h('dt', null, 'Sets done'), h('dd', null, h('strong', null, String(week.sets)), `week before: ${before.sets}`)))),
+    week.records.length && h('section', { class: 'card', id: 'week-records' },
+      h('header', null, h('h2', null, 'New records')),
+      h('ul', { class: 'list' }, week.records.map((r) => h('li', null, h('strong', null, `★ ${r.exercise.name}: `), core.formatRecord(r.record))))),
+    h('section', { class: 'card', id: 'week-muscles' },
+      h('header', null, h('h2', null, 'Muscles this week')),
+      ...muscleParts(week.muscles, (row) => (row ? describeMuscle(row) : 'no sets in this week'), { names: core.WEEK_LEVELS, level: core.weekLevel }),
+      week.days.length && missed.length ? h('p', { id: 'week-missed' }, h('strong', null, current ? 'No sets yet: ' : 'No sets: '), `${names(missed)}.`) : null,
+      never.length ? h('p', { class: 'muted small' }, `None of your exercises is set up to train: ${names(never)}.`) : null,
+      h('p', { class: 'muted small' }, 'Main muscles count as a full set, assisting muscles as half. This is an estimate, not a measurement.')),
+    week.days.length ? h('section', { class: 'card', id: 'week-list' },
+      h('header', null, h('h2', null, 'Workouts'), h('span', { class: 'muted' }, 'Tap a date to edit')),
+      h('table', null,
+        h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Date'), h('th', { scope: 'col' }, 'Exercises'), h('th', { scope: 'col', class: 'num' }, 'Sets'))),
+        h('tbody', null, week.days.map((d) => h('tr', null,
+          h('td', null, h('button', { type: 'button', class: 'link', onclick: () => editDay(d.date, d.exercises[0]) }, `${core.weekday(d.date)} ${core.formatDate(d.date, false)}`)),
+          h('td', null, d.exercises.map((e) => e.name).join(', ')),
+          h('td', { class: 'num' }, String(d.sets)))))))
+      : h('p', { class: 'empty' }, current ? 'No workouts this week yet.' : 'No workouts in this week.'),
+  ].filter(Boolean));
 }
 
 /* ---------- Progress ---------- */
@@ -348,6 +440,17 @@ function renderProgress() {
     date: x.date, value: x[state.metric], detail: core.formatSession(x) + (x.feel ? ` (${core.FEELINGS[x.feel].toLowerCase()})` : ''),
   })), metric);
 
+  const best = core.records(core.logsFor(state.logs.values(), state.progressId));
+  main.append(h('section', { class: 'card', id: 'records' },
+    h('header', null, h('h2', null, 'Personal records')),
+    h('dl', { class: 'facts' },
+      h('div', null, h('dt', null, 'Heaviest set'), h('dd', null,
+        h('strong', null, `${core.formatNumber(best.heaviest.set.kg, 1)} kg`), `${core.formatSet(best.heaviest.set)}, ${core.formatDate(best.heaviest.date)}`)),
+      best.oneRep && h('div', null, h('dt', null, 'Estimated one-rep max'), h('dd', null,
+        h('strong', null, `${core.formatNumber(best.oneRep.kg, 1)} kg`), `from ${core.formatSet(best.oneRep.set)}, ${core.formatDate(best.oneRep.date)}`))),
+    h('p', { class: 'muted small' }, best.oneRep ? 'The one-rep max is calculated, not tested. Do not load it without a warm-up and someone to help.'
+      : `No one-rep estimate: it needs a set with weight and at most ${core.ONE_REP_LIMIT} reps.`)));
+
   main.append(h('section', { class: 'card' },
     h('header', null, h('h2', null, 'All sessions'), h('span', { class: 'muted' }, 'Tap a date to edit')),
     h('table', null,
@@ -360,11 +463,11 @@ function renderProgress() {
         h('td', { class: 'num' }, core.formatNumber(x[state.metric], 1))))))));
 }
 
-function editDay(date) {
-  const exercise = state.exercises.find((e) => e.id === state.progressId);
+function editDay(date, exercise = state.exercises.find((e) => e.id === state.progressId)) {
   if (exercise.archived) { toast('Restore this exercise under Exercises to edit it.'); return; }
   Object.assign(state, { date, workout: exercise.workout, view: 'log' });
   render();
+  scrollTo(0, 0);
 }
 
 /* ---------- Exercises ---------- */
@@ -424,8 +527,11 @@ function exerciseEditor(exercise, index, list) {
       select('Unit', exercise.unit, [['kg', 'kg'], ['lb', 'lb']], (unit) => update({ unit })),
       select('Sets', exercise.sets, Array.from({ length: core.MAX_SETS }, (_, i) => [String(i + 1), String(i + 1)]),
         (n) => update({ sets: Number(n) })),
+      select('Rest (min)', core.restOf(exercise), core.RESTS.map((n) => [String(n), n ? core.formatTime(n) : 'Off']), (n) => update({ rest: Number(n) })),
+      select('Step in kg', core.stepOf(exercise, 'kg'), core.STEPS.kg.map((n) => [String(n), `${n} kg`]), (n) => update({ stepKg: Number(n) })),
+      select('Step in lb', core.stepOf(exercise, 'lb'), core.STEPS.lb.map((n) => [String(n), `${n} lb`]), (n) => update({ stepLb: Number(n) })),
       select('Movement (picture and muscles)', core.pictureOf(exercise) || '', [['', 'None'], ...Object.entries(core.PICTURES).map(([v, x]) => [v, x.label])],
-        (picture) => update({ picture: picture || null }))),
+        (picture) => { update({ picture: picture || null }); render(); })),
     h('div', { class: 'actions' },
       h('button', { type: 'button', disabled: index === 0, 'aria-label': `Move ${exercise.name} up`, onclick: () => moveExercise(exercise, -1) }, '↑'),
       h('button', { type: 'button', disabled: index === list.length - 1, 'aria-label': `Move ${exercise.name} down`, onclick: () => moveExercise(exercise, 1) }, '↓'),
@@ -538,7 +644,7 @@ function renderBackup() {
 
 /* ---------- navigation and start ---------- */
 
-const VIEWS = { log: renderLog, progress: renderProgress, exercises: renderExercises, backup: renderBackup };
+const VIEWS = { log: renderLog, week: renderWeek, progress: renderProgress, exercises: renderExercises, backup: renderBackup };
 
 function render() {
   for (const b of document.querySelectorAll('#nav button')) {
@@ -606,7 +712,7 @@ async function startServiceWorker() {
 
 async function start() {
   for (const b of document.querySelectorAll('#nav button')) {
-    b.addEventListener('click', () => { state.view = b.dataset.view; render(); scrollTo(0, 0); });
+    b.addEventListener('click', () => { state.view = b.dataset.view; state.week = null; render(); scrollTo(0, 0); });
   }
   let width = innerWidth;
   addEventListener('resize', () => {
@@ -615,7 +721,9 @@ async function start() {
   installHint();
   startServiceWorker();
   try {
-    applyData(await db.loadAll());
+    const data = await db.loadAll();
+    applyData(data);
+    setupRest(data.meta.rest);
   } catch (err) {
     console.error(err);
     showError('The app cannot open its storage. If this is a private browsing window, use a normal one.');

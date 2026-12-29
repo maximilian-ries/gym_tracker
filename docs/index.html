@@ -27,8 +27,15 @@
 <main id="main"></main>
 <p id="toast" role="status" hidden></p>
 <dialog id="dialog"></dialog>
+<div id="rest" role="group" aria-label="Rest timer" hidden>
+  <span class="rest-text"><strong id="rest-time" role="timer"></strong><span id="rest-label" aria-live="polite"></span></span>
+  <button type="button" id="rest-less" aria-label="30 seconds less">−30 s</button>
+  <button type="button" id="rest-more" aria-label="30 seconds more">+30 s</button>
+  <button type="button" id="rest-stop" class="primary">Skip</button>
+</div>
 <nav id="nav" aria-label="Main">
   <button type="button" data-view="log">Log</button>
+  <button type="button" data-view="week">Week</button>
   <button type="button" data-view="progress">Progress</button>
   <button type="button" data-view="exercises">Exercises</button>
   <button type="button" data-view="backup">Backup</button>

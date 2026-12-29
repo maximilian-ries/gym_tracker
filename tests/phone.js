@@ -17,7 +17,7 @@ if (mode === 'muscles') {
     doc.getElementById('muscles').scrollIntoView();
   }
 } else {
-  for (const view of ['log', 'progress', 'exercises', 'backup']) {
+  for (const view of ['log', 'week', 'progress', 'exercises', 'backup']) {
     const doc = await open();
     doc.querySelector(`[data-view="${view}"]`).click();
     if (view === 'log') {

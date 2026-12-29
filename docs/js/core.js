@@ -14,13 +14,13 @@ const BAR = 'Long bar. Enter bar and plates together.';
 const DUMBBELLS = 'Dumbbells. Enter the weight of one.';
 const CABLE = 'Cable machine. Enter the weight shown on the stack.';
 export const PICTURES = {
-  squats: { label: 'Squat with long bar', note: BAR, main: ['quads', 'glutes'], assist: ['adductors', 'lowerBack'] },
-  deadlift: { label: 'Deadlift with long bar', note: BAR, main: ['glutes', 'hamstrings', 'lowerBack'], assist: ['quads', 'adductors', 'upperBack', 'forearms'] },
-  'overhead-press': { label: 'Overhead press with dumbbells', note: DUMBBELLS, main: ['frontDelts'], assist: ['sideDelts', 'triceps', 'upperBack'] },
-  'bench-press': { label: 'Bench press with dumbbells', note: DUMBBELLS, main: ['chest'], assist: ['frontDelts', 'triceps'] },
-  'face-pulls': { label: 'Face pull on the cable', note: CABLE, main: ['rearDelts', 'upperBack'], assist: [] },
-  'lat-pulls': { label: 'Lat pull, narrow grip', note: CABLE, main: ['lats'], assist: ['upperBack', 'rearDelts', 'biceps', 'forearms'] },
-  rowing: { label: 'Rowing with long bar', note: BAR, main: ['lats', 'upperBack'], assist: ['rearDelts', 'biceps', 'lowerBack', 'forearms'] },
+  squats: { label: 'Squat with long bar', note: BAR, main: ['quads', 'glutes'], assist: ['adductors', 'lowerBack'], rest: 180, step: { kg: 5, lb: 10 } },
+  deadlift: { label: 'Deadlift with long bar', note: BAR, main: ['glutes', 'hamstrings', 'lowerBack'], assist: ['quads', 'adductors', 'upperBack', 'forearms'], rest: 180, step: { kg: 5, lb: 10 } },
+  'overhead-press': { label: 'Overhead press with dumbbells', note: DUMBBELLS, main: ['frontDelts'], assist: ['sideDelts', 'triceps', 'upperBack'], rest: 120, step: { kg: 2.5, lb: 5 } },
+  'bench-press': { label: 'Bench press with dumbbells', note: DUMBBELLS, main: ['chest'], assist: ['frontDelts', 'triceps'], rest: 120, step: { kg: 2.5, lb: 5 } },
+  'face-pulls': { label: 'Face pull on the cable', note: CABLE, main: ['rearDelts', 'upperBack'], assist: [], rest: 90, step: { kg: 2.5, lb: 5 } },
+  'lat-pulls': { label: 'Lat pull, narrow grip', note: CABLE, main: ['lats'], assist: ['upperBack', 'rearDelts', 'biceps', 'forearms'], rest: 90, step: { kg: 5, lb: 7.5 } },
+  rowing: { label: 'Rowing with long bar', note: BAR, main: ['lats', 'upperBack'], assist: ['rearDelts', 'biceps', 'lowerBack', 'forearms'], rest: 120, step: { kg: 5, lb: 10 } },
 };
 
 export const MUSCLES = {
@@ -51,12 +51,24 @@ export function muscleSets(items) {
 // Fixed steps, so the same color means the same number of sets on every day.
 export const HEAT_LEVELS = ['0', 'up to 2', 'up to 4', 'up to 6', 'more'];
 export const heatLevel = (sets) => (sets <= 0 ? 0 : sets <= 2 ? 1 : sets <= 4 ? 2 : sets <= 6 ? 3 : 4);
+// A week has more sets than one workout, so its steps are wider.
+export const WEEK_LEVELS = ['0', 'up to 5', 'up to 10', 'up to 15', 'more'];
+export const weekLevel = (sets) => (sets <= 0 ? 0 : sets <= 5 ? 1 : sets <= 10 ? 2 : sets <= 15 ? 3 : 4);
 
 // Exercises saved before pictures existed have no field: the built-in ones get theirs by id.
 export function pictureOf(exercise) {
   if (exercise.picture !== undefined) return exercise.picture;
   return Object.hasOwn(PICTURES, exercise.id) ? exercise.id : null;
 }
+
+// Rest and weight steps: what you chose under Exercises, otherwise a default for the movement.
+export const RESTS = [0, 30, 60, 90, 120, 150, 180, 240, 300];
+export const STEPS = { kg: [0.5, 1, 1.25, 2, 2.5, 5, 7.5, 10], lb: [1, 2.5, 5, 7.5, 10, 15, 20] };
+const STEP_FIELD = { kg: 'stepKg', lb: 'stepLb' };
+export const restOf = (exercise) => exercise.rest ?? PICTURES[pictureOf(exercise)]?.rest ?? 120;
+export const stepOf = (exercise, unit) => exercise[STEP_FIELD[unit]] ?? PICTURES[pictureOf(exercise)]?.step[unit] ?? (unit === 'lb' ? 5 : 2.5);
+
+export const formatTime = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
 export const FEELINGS = { easy: 'Easy', good: 'Good', hard: 'Hard' };
 
@@ -126,12 +138,84 @@ export function formatSession(log) {
 
 export const setsDone = (log) => (log ? log.sets.filter(Boolean).length : 0);
 
+const heaviestSet = (sets) => sets.filter(Boolean)
+  .reduce((best, x) => (!best || x.kg > best.kg || (x.kg === best.kg && x.reps > best.reps) ? x : best), null);
+
+// The next weight up or down (direction 1 or -1) in the given unit. After a change between
+// kg and lb it goes to a full step that is a real change, not just rounding.
+export function nextWeight(set, step, unit, direction) {
+  if (set.unit === unit) return Number((set.value + direction * step).toFixed(3));
+  const target = convert(set.value, set.unit, unit) + direction * 0.35 * step;
+  const steps = direction > 0 ? Math.ceil(target / step - 1e-9) : Math.floor(target / step + 1e-9);
+  return Number((steps * step).toFixed(3));
+}
+
 // What to do with the weight next time, based on how the session felt.
-export function advice(log, plannedSets) {
-  if (!log?.feel) return null;
-  if (log.feel === 'hard') return 'keep the weight, or go down a little if you could not finish your reps.';
-  if (log.feel === 'good') return 'keep the weight until it feels easy.';
-  return setsDone(log) >= plannedSets ? 'go up in weight.' : `keep the weight and finish all ${plannedSets} sets first.`;
+// Returns { text, weight? }; weight is only set when it should go up.
+export function advice(log, exercise, unit) {
+  const set = log?.feel ? heaviestSet(log.sets) : null;
+  if (!set) return null;
+  const step = stepOf(exercise, unit);
+  const now = `${set.unit === unit ? formatNumber(set.value, 3) : formatNumber(convert(set.value, set.unit, unit), 1)} ${unit}`;
+  if (log.feel === 'hard') {
+    const lower = nextWeight(set, step, unit, -1);
+    return { text: `keep ${now}${lower > 0 ? `, or go down to ${formatNumber(lower, 3)} ${unit} if you could not finish your reps` : ''}.` };
+  }
+  if (log.feel === 'good') return { text: `keep ${now} until it feels easy.` };
+  if (setsDone(log) < exercise.sets) return { text: `keep ${now} and finish all ${exercise.sets} sets first.` };
+  const weight = nextWeight(set, step, unit, 1);
+  return makeSet(weight, unit, 1) ? { text: `go up to ${formatNumber(weight, 3)} ${unit}.`, weight } : null;
+}
+
+/* ---------- personal records ---------- */
+
+const allSets = (logs) => logs.flatMap((l) => l.sets.filter(Boolean));
+
+// A record is more weight than ever before, or more reps than before at a weight you already used.
+// earlier: all previous sessions of the same exercise. The first session is never a record.
+export function sessionRecord(log, earlier) {
+  const before = allSets(earlier);
+  const sets = log ? log.sets.filter(Boolean) : [];
+  if (!before.length || !sets.length) return null;
+  const best = heaviestSet(before);
+  const top = heaviestSet(sets);
+  if (top.kg - best.kg >= SAME_KG) return { type: 'weight', set: top, before: best };
+  let found = null;
+  for (const x of sets) {
+    const same = before.filter((b) => Math.abs(b.kg - x.kg) < SAME_KG);
+    if (!same.length || before.some((b) => b.kg > x.kg - SAME_KG && b.reps >= x.reps)) continue;
+    if (!found || x.kg > found.set.kg || (x.kg === found.set.kg && x.reps > found.set.reps)) {
+      found = { type: 'reps', set: x, before: same.reduce((a, b) => (b.reps > a.reps ? b : a)) };
+    }
+  }
+  return found;
+}
+
+export function formatRecord({ type, set, before }) {
+  const weight = (x) => `${formatNumber(x.value, 3)} ${x.unit}${x.unit === 'lb' ? ` (${formatNumber(x.kg, 1)} kg)` : ''}`;
+  return type === 'weight' ? `${weight(set)}, before ${weight(before)}` : `${set.reps} reps at ${weight(set)}, before ${before.reps}`;
+}
+
+// Estimated weight for a single rep (Epley formula). Too inaccurate above 12 reps.
+export const ONE_REP_LIMIT = 12;
+export function oneRepMax(set) {
+  if (set.reps > ONE_REP_LIMIT || !set.kg) return null;
+  return set.reps === 1 ? set.kg : set.kg * (1 + set.reps / 30);
+}
+
+// Best values of all sessions, each with the day it was reached first.
+export function records(logs) {
+  let heaviest = null;
+  let oneRep = null;
+  for (const l of [...logs].sort((a, b) => (a.date < b.date ? -1 : 1))) {
+    for (const set of l.sets.filter(Boolean)) {
+      const diff = heaviest ? set.kg - heaviest.set.kg : Infinity;
+      if (diff >= SAME_KG || (diff > -SAME_KG && set.reps > heaviest.set.reps)) heaviest = { set, date: l.date };
+      const kg = oneRepMax(set);
+      if (kg !== null && (!oneRep || kg - oneRep.kg >= SAME_KG)) oneRep = { kg, set, date: l.date };
+    }
+  }
+  return { heaviest, oneRep };
 }
 
 export function compareSets(set, goal) {
@@ -171,6 +255,13 @@ export function formatDate(date, withYear = true) {
     day: 'numeric', month: 'short', timeZone: 'UTC', ...(withYear ? { year: 'numeric' } : {}),
   });
 }
+
+export const addDays = (date, days) => new Date((dayNumber(date) + days) * DAY_MS).toISOString().slice(0, 10);
+
+// Weeks start on Monday. 1 January 1970 was a Thursday.
+export const weekStart = (date) => addDays(date, -((dayNumber(date) + 3) % 7));
+
+export const weekday = (date) => new Date(dayNumber(date) * DAY_MS).toLocaleDateString('en-GB', { weekday: 'short', timeZone: 'UTC' });
 
 /* ---------- sessions ---------- */
 // A log is one exercise on one day: { id, date, exerciseId, sets: [set|null], updatedAt, feel? }
@@ -222,6 +313,36 @@ export function suggestWorkout(logs, exercises, today) {
   return w === 'A' ? 'B' : 'A';
 }
 
+// Everything done in the week that starts on `monday`.
+export function weekSummary(logs, exercises, monday) {
+  const all = [...logs];
+  const end = addDays(monday, 7);
+  const order = new Map([...exercises].sort((a, b) => (a.workout === b.workout ? a.order - b.order : a.workout < b.workout ? -1 : 1))
+    .map((e, i) => [e.id, i]));
+  const byId = new Map(exercises.map((e) => [e.id, e]));
+  const inWeek = all.filter((l) => l.date >= monday && l.date < end && byId.has(l.exerciseId))
+    .sort((a, b) => (a.date === b.date ? order.get(a.exerciseId) - order.get(b.exerciseId) : a.date < b.date ? -1 : 1));
+  const days = new Map();
+  const perExercise = new Map();
+  const newRecords = [];
+  for (const l of inWeek) {
+    const exercise = byId.get(l.exerciseId);
+    const day = days.get(l.date) || { date: l.date, exercises: [], sets: 0 };
+    day.exercises.push(exercise);
+    day.sets += setsDone(l);
+    days.set(l.date, day);
+    perExercise.set(exercise, (perExercise.get(exercise) || 0) + setsDone(l));
+    const record = sessionRecord(l, all.filter((x) => x.exerciseId === l.exerciseId && x.date < l.date));
+    if (record) newRecords.push({ exercise, date: l.date, record });
+  }
+  return {
+    days: [...days.values()],
+    sets: inWeek.reduce((sum, l) => sum + setsDone(l), 0),
+    muscles: muscleSets([...perExercise].map(([exercise, sets]) => ({ exercise, sets }))),
+    records: newRecords,
+  };
+}
+
 /* ---------- backup ---------- */
 
 export function backupDue(logs, lastBackup, now = Date.now()) {
@@ -269,10 +390,15 @@ export function parseBackup(text) {
     if (!Number.isInteger(e.sets) || e.sets < 1 || e.sets > MAX_SETS) fail(where);
     if (!Number.isInteger(e.order) || typeof e.archived !== 'boolean') fail(where);
     if (e.picture !== undefined && e.picture !== null && !(typeof e.picture === 'string' && Object.hasOwn(PICTURES, e.picture))) fail(where);
+    if (e.rest !== undefined && !RESTS.includes(e.rest)) fail(where);
+    if (e.stepKg !== undefined && !STEPS.kg.includes(e.stepKg)) fail(where);
+    if (e.stepLb !== undefined && !STEPS.lb.includes(e.stepLb)) fail(where);
     ids.add(e.id);
     return {
       id: e.id, name, workout: e.workout, order: e.order,
       unit: e.unit, sets: e.sets, archived: e.archived, picture: pictureOf(e),
+      ...(e.rest !== undefined && { rest: e.rest }), ...(e.stepKg !== undefined && { stepKg: e.stepKg }),
+      ...(e.stepLb !== undefined && { stepLb: e.stepLb }),
     };
   });
 

@@ -1,11 +1,11 @@
 // Keeps a copy of the app files so it works offline.
 // VERSION is written by tools/set_version.py. Run that after every change in docs/.
-const VERSION = 'da63818d38ef';
+const VERSION = '6e621f50cfb8';
 const PREFIX = 'gym-tracker-'; // other sites on the same github.io address keep their caches
 const CACHE = PREFIX + VERSION;
 const FILES = [
   './', 'app.css', 'manifest.webmanifest',
-  'js/app.js', 'js/body.js', 'js/chart.js', 'js/core.js', 'js/db.js', 'js/dom.js', 'js/pictures.js',
+  'js/app.js', 'js/body.js', 'js/chart.js', 'js/core.js', 'js/db.js', 'js/dom.js', 'js/pictures.js', 'js/rest.js',
   'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
 

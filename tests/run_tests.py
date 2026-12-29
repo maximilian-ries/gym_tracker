@@ -160,15 +160,16 @@ def main():
             check("feeling is stored", day("squats", False)["feel"] == "easy")
             check("no advice while sets are still open", "Next time" not in b.text(part("squats", ".feel")), b.text(part("squats", ".feel")))
             tap_set("squats", 3)
-            check("easy with all sets done: go up in weight", "Next time: go up in weight" in b.text(part("squats", ".feel")), b.text(part("squats", ".feel")))
+            check("easy with all sets done: suggests the next weight", "Next time: go up to 150 lb." in b.text(part("squats", ".feel")), b.text(part("squats", ".feel")))
             time.sleep(.7); tap_set("squats", 3, "false")
             check("tapping a finished set undoes it and keeps the feeling", len(day("squats", False)["sets"]) == 2 and day("squats", False)["feel"] == "easy")
             time.sleep(.7); tap_set("squats", 3); time.sleep(.3)
 
             # Today: goal, advice, values filled in, counter
             b.click(".note .link")
+            check("no rest timer when editing another day", b.js("return document.getElementById('rest').hidden"))
             card = b.text(part("squats", ".goal")) + b.text(part("squats", ".advice"))
-            check("last session is the goal, with advice", "62.5 kg × 10, 135 lb (61.2 kg) × 8" in card and "Last time felt easy: go up in weight" in card, card)
+            check("last session is the goal, with advice", "62.5 kg × 10, 135 lb (61.2 kg) × 8" in card and "Last time felt easy: go up to 150 lb." in card, card)
             values = lambda ex: b.js("return ['.weight', '.reps', '.unit'].map(c => { const e = document.querySelector(arguments[0]).querySelector(c); return e.value || e.textContent; })", part(ex, ".entry"))
             check("last weight and reps are filled in", values("squats") == ["137.8", "10", "lb"], values("squats"))
             b.click(part("squats", ".unit"))
@@ -178,6 +179,8 @@ def main():
             b.type(part("squats", ".reps"), "9"); b.click(part("squats", ".unit"))
             check("still converts after changing only the reps", values("squats") == ["137.8", "9", "lb"], values("squats"))
             b.click(part("squats", ".unit")); b.type(part("squats", ".reps"), "10")
+            b.click(part("squats", ".use"))
+            check("suggested weight follows the unit and can be taken over", values("squats") == ["67.5", "10", "kg"] and "go up to 67.5 kg" in b.text(part("squats", ".advice")), [values("squats"), b.text(part("squats", ".advice"))])
             b.type(part("squats", ".weight"), "65")
             check("comparison in kg", b.text(part("squats", ".compare")) == "+2.5 kg compared with last time", b.text(part("squats", ".compare")))
             heat = lambda: b.js("return Object.fromEntries([...document.querySelectorAll('.muscles tbody tr')].map(r => [r.cells[0].textContent, r.cells[2].textContent]))")
@@ -185,6 +188,10 @@ def main():
             b.click('#muscles [data-value="done"]')
             check("muscle map is empty before the first set", heat() == {}, heat())
             tap_set("squats", 1); tap_set("squats", 2)
+            check("record is shown", b.text(part("squats", ".record")) == "★ New record: 65 kg, before 62.5 kg", b.text(part("squats", ".record")))
+            rest = lambda: b.js("const g = i => document.getElementById(i); return [g('rest').hidden, g('rest-time').textContent, g('rest-label').textContent]")
+            r = rest(); check("rest timer starts with the exercise's own time", not r[0] and r[1] in ("3:00", "2:59", "2:58") and r[2] == "Rest after Squats", r)
+            b.click("#rest-more"); r = rest(); check("30 seconds can be added", r[1].startswith("3:2") or r[1] == "3:30", r)
             check("muscle map follows finished sets", heat() == {"Glutes": "2", "Front thighs": "2", "Inner thighs": "1", "Lower back": "1"}, heat())
             b.js("document.querySelector('[data-muscle=glutes]').dispatchEvent(new MouseEvent('click'))")
             check("tapping a muscle explains it", b.text(".picked") == "Glutes: 2 sets from Squats", b.text(".picked"))
@@ -197,6 +204,10 @@ def main():
             load()
             check("counter and typed values survive a restart", b.text(part("squats", ".progress")) == "2 of 3 sets done"
                   and values("squats")[0] == "65" and values("deadlift")[0] == "100", [values("squats"), values("deadlift")])
+            r = rest(); check("rest timer continues after a restart", not r[0] and r[1][:2] in ("3:", "2:"), r)
+            for _ in range(7): b.click("#rest-less") if not b.js("return document.getElementById('rest-less').hidden") else None; time.sleep(.05)
+            r = rest(); check("rest timer says when it is over", r[1:] == ["0:00", "Rest is over"], r); b.shot("rest-over")
+            b.click("#rest-stop"); check("rest timer can be closed", rest()[0])
             check("typed values are not counted as a set", day("deadlift") is None)
             tap_set("squats", 3)
             check("all sets done and goal met", b.text(part("squats", ".progress")) == "3 of 3 sets done – goal met", b.text(part("squats", ".progress")))
@@ -205,6 +216,7 @@ def main():
             time.sleep(.7)
             for i in (1, 2, 3, 4): tap_set("squats", i, "false")
             check("undoing every set removes the entry", day("squats") is None)
+            check("undoing the last set stops its rest timer", rest()[0], rest())
             time.sleep(.7); tap_set("squats", 1); tap_set("squats", 2); time.sleep(.3)
 
             view("exercises")
@@ -214,7 +226,17 @@ def main():
             check("unit set under Exercises is used despite history", values("squats") == ["137.8", "10", "lb"], values("squats"))
             b.click(".note .link")
 
+            view("week")
+            week = b.text("#main")
+            check("week shows days, sets, records and gaps", "This week" in week and b.js("return document.querySelectorAll('.week-days .trained').length") == 1
+                  and "Squats: 65 kg, before 62.5 kg" in week and "No sets yet:" in week and "Lats" in b.text("#week-missed") and "Calves" in week, week)
+            check("no week in the future", b.js("return document.getElementById('week-next').disabled"))
+            b.click("#week-back"); check("week before is empty", "No workouts in this week" in b.text("#main"), b.text("#main"))
+            b.click("#week-next"); b.click("#week-list .link")
+            check("a day in the week opens for editing", b.js("return document.getElementById('date').value") == time.strftime("%Y-%m-%d"))
+
             view("progress")
+            best = b.text("#records"); check("personal records", "65 kg" in best and "86.7 kg" in best, best)
             check("chart has one point per session", b.js("return document.querySelectorAll('.chart .dot').length") == 3)  # 2 + marker
             check("table lists the sessions", b.js("return document.querySelectorAll('tbody tr').length") == 2)
             b.click('.segmented [data-value="volume"]')
@@ -314,14 +336,14 @@ def main():
                 ticks = b.js("return [...document.querySelectorAll('.chart .tick')].map(e => e.textContent).filter(t => /[a-z]/i.test(t))")
                 check(f"chart dates are unambiguous ({label})", ticks == expected, ticks)
                 b.go(f"{base}/tests/phone.html?320"); b.wait("window.phonesReady", "phone frames"); time.sleep(.5)
-                overlap = b.js('''const d = document.querySelectorAll('iframe')[1].contentDocument, s = d.getElementById('progress-exercise');
+                overlap = b.js('''const d = document.querySelectorAll('iframe')[2].contentDocument, s = d.getElementById('progress-exercise');
                   s.value = 'squats'; s.dispatchEvent(new Event('change'));
                   const t = [...d.querySelectorAll('.chart .tick')].filter(e => /[a-z]/i.test(e.textContent)).map(e => e.getBoundingClientRect());
                   return t.length < 3 || t.some((r, i) => i && r.left < t[i-1].right + 4)''')
                 check(f"chart dates do not overlap at 320px ({label})", not overlap)
                 b.shot(f"chart-{label}"); load()
             view("backup"); b.type("#import", str(RUN / "demo.json"), clear=False); b.wait("document.getElementById('dialog').open"); b.click("#dialog-ok"); time.sleep(.6)
-            b.cmd("WebDriver:SetWindowRect", {"width": 1700, "height": 1000})
+            b.cmd("WebDriver:SetWindowRect", {"width": 2100, "height": 1000})
             b.go(f"{base}/tests/pictures.html"); b.wait("document.querySelectorAll('.picture').length === 7"); b.shot("pictures")
             b.go(f"{base}/tests/phone.html?390&muscles"); b.wait("window.phonesReady", "phone frames"); time.sleep(.3); b.shot("muscles")
             for size in (390, 320):
